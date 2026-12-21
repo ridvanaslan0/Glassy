@@ -59,7 +59,7 @@ jobs:
           path: dist/*
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -70,8 +70,8 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME}"
           mkdir -p dist
-          ditto -c -k --keepParent build/Glassy.app "dist/Glassy-${VERSION}-macos-arm64.zip"
-          (cd dist && shasum -a 256 "Glassy-${VERSION}-macos-arm64.zip" > "Glassy-${VERSION}-macos-arm64.zip.sha256")
+          ditto -c -k --keepParent build/Glassy.app "dist/Glassy-${VERSION}-macos-x64.zip"
+          (cd dist && shasum -a 256 "Glassy-${VERSION}-macos-x64.zip" > "Glassy-${VERSION}-macos-x64.zip.sha256")
 
       - uses: actions/upload-artifact@v4
         with:

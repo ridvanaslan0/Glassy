@@ -41,7 +41,7 @@ jobs:
           path: build/glassy
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -51,5 +51,5 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Glassy-macos-arm64
+          name: Glassy-macos-x64
           path: build/Glassy.app

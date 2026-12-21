@@ -53,7 +53,7 @@ Windows SmartScreen may warn about an unknown publisher because the executable i
 2. Grant **Screen Recording** (to capture the screen) and **Accessibility** (to read the mouse wheel) when macOS asks. Both live in System Settings > Privacy & Security.
 3. Look for the magnifier icon in the menu bar.
 
-You can also download `Glassy-vX.Y.Z-macos-arm64.zip` (Apple Silicon) from the [Releases](https://github.com/ridvanaslan0/glassy/releases) page. On an Intel Mac, build it from source.
+You can also download `Glassy-vX.Y.Z-macos-x64.zip` (Intel, also runs on Apple Silicon with Rosetta 2) from the [Releases](https://github.com/ridvanaslan0/glassy/releases) page, or build it from source for a native Apple Silicon binary.
 
 **Requirements:** macOS 10.15 (Catalina) or later.
 
