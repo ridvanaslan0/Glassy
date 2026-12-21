@@ -1,4 +1,4 @@
-// Glassy v2.0.0 - a round "liquid glass" screen magnifier for Windows (Win32 / C, no dependencies)
+// Glassy v2.1.0 - a round "liquid glass" screen magnifier for Windows (Win32 / C, no dependencies)
 //
 // Hotkey:      Ctrl+Alt+Z toggles the lens on/off
 // While on:    Mouse wheel = zoom, Shift+Wheel = lens size
@@ -28,6 +28,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "glass.h"
 
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x11
@@ -36,15 +37,7 @@
 // ---- Defaults ------------------------------------------------------
 #define HOTKEY_MOD   (MOD_CONTROL | MOD_ALT | MOD_NOREPEAT)
 #define HOTKEY_VK    'Z'
-#define ZOOM_MIN_Q   1250      // 1.25x (x1000)
-#define ZOOM_MAX_Q   20000     // 20x
-#define ZOOM_DEF_Q   2500
-#define LENS_MIN     150
-#define LENS_MAX     900
-#define LENS_DEF     400
-#define LENS_STEP    40
-#define RING_W       3.0
-#define MAXSRC       1200
+// Limits (ZOOM_*, LENS_*, MAXSRC) live in glass.h
 // --------------------------------------------------------------------
 
 #define WM_TRAY       (WM_APP + 1)
@@ -52,6 +45,7 @@
 #define WM_HOOK_OFF   (WM_APP + 21)
 #define WM_LENS_SHOW  (WM_APP + 30)
 #define WM_LENS_HIDE  (WM_APP + 31)
+#define WM_LENS_AFF   (WM_APP + 32)
 #define ID_TRAY       1
 #define ID_HOTKEY     1
 #define IDM_TOGGLE    100
@@ -67,6 +61,7 @@
 #define ID_CHKCTRL    213
 #define ID_BTNTEST    214
 #define ID_BTNCLOSE   215
+#define ID_CHKCAP     216
 
 static const wchar_t *RUN_KEY  = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const wchar_t *APP_KEY  = L"Software\\Glassy";
@@ -85,6 +80,8 @@ static volatile LONG g_size    = LENS_DEF;
 static volatile LONG g_zoomQ   = ZOOM_DEF_Q;
 static volatile LONG g_ctrlOnly = 0;
 static volatile LONG g_affOk   = 1;   // 0: this Windows build cannot exclude the lens from capture
+static volatile LONG g_hideCap = 1;   // 1: hide the lens from capture; 0: show it in screenshots and streams
+static volatile LONG g_exiting;        // 1 while the app shuts down: no toast for the final toggle
 static BOOL g_toastOn;
 static int  g_toastAlpha;
 static UINT g_wmTaskbar;
@@ -126,6 +123,7 @@ static void LoadSettings(void) {
     g_size     = Clamp((LONG)GetDw(k, L"Size", LENS_DEF), LENS_MIN, LENS_MAX);
     g_zoomQ    = Clamp((LONG)GetDw(k, L"ZoomQ", ZOOM_DEF_Q), ZOOM_MIN_Q, ZOOM_MAX_Q);
     g_ctrlOnly = GetDw(k, L"CtrlOnly", 0) ? 1 : 0;
+    g_hideCap  = GetDw(k, L"HideCapture", 1) ? 1 : 0;
     RegCloseKey(k);
 }
 static void SaveSettings(void) {
@@ -134,6 +132,7 @@ static void SaveSettings(void) {
     SetDw(k, L"Size", (DWORD)g_size);
     SetDw(k, L"ZoomQ", (DWORD)g_zoomQ);
     SetDw(k, L"CtrlOnly", (DWORD)g_ctrlOnly);
+    SetDw(k, L"HideCapture", (DWORD)g_hideCap);
     RegCloseKey(k);
 }
 
@@ -178,133 +177,9 @@ static DWORD WINAPI HookThread(LPVOID p) {
 }
 
 // ====================== Lens thread (rendering + liquid glass) =======
-// GLASS-BEGIN
-// Liquid glass: light refraction at the edge, chromatic aberration, a bright specular rim,
-// a soft glint and an inner shadow. All heavy math is precomputed into tables whenever the
-// size changes; every frame only does sampling + blending.
-#define GL_K      0.45f    // edge refraction strength
-#define GL_R0     0.70f    // radius ratio where the refraction band starts
-#define GL_CA_R0  0.86f    // chromatic aberration start radius
-#define GL_CA     0.050f   // chromatic aberration strength
-
-static int g_gsz;
-static uint8_t *g_cov, *g_aw, *g_ak, *g_ca;
-static int16_t *g_offG, *g_offR, *g_offB;
-
-static float sstep(float a, float b, float x) {
-    float t = (x - a) / (b - a);
-    if (t < 0) t = 0;
-    if (t > 1) t = 1;
-    return t * t * (3.f - 2.f * t);
-}
-static float clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
-
-static void GlassFree(void) {
-    free(g_cov); free(g_aw); free(g_ak); free(g_ca); free(g_offG); free(g_offR); free(g_offB);
-    g_cov = g_aw = g_ak = g_ca = NULL; g_offG = g_offR = g_offB = NULL;
-}
-
-static void GlassBuild(int sz) {
-    GlassFree();
-    size_t n = (size_t)sz * sz;
-    g_cov = (uint8_t *)malloc(n); g_aw = (uint8_t *)malloc(n); g_ak = (uint8_t *)malloc(n); g_ca = (uint8_t *)malloc(n);
-    g_offG = (int16_t *)malloc(n * 2 * sizeof(int16_t));
-    g_offR = (int16_t *)malloc(n * 2 * sizeof(int16_t));
-    g_offB = (int16_t *)malloc(n * 2 * sizeof(int16_t));
-    float R = sz / 2.0f;
-    const float lx = -0.70710678f, ly = -0.70710678f;           // light comes from the top-left
-    for (int y = 0; y < sz; y++) {
-        for (int x = 0; x < sz; x++) {
-            size_t i = (size_t)y * sz + x;
-            float nx = (x + 0.5f - R) / R, ny = (y + 0.5f - R) / R;
-            float r = sqrtf(nx * nx + ny * ny);
-            float dist = (1.f - r) * R;                         // pixels inward from the edge
-            g_cov[i] = (uint8_t)(clamp01(dist + 0.5f) * 255.f + 0.5f);
-
-            // --- refraction: a wider area gets squeezed in near the edge
-            float rr = r > 1.f ? 1.f : r;
-            float t = sstep(GL_R0, 1.f, rr);
-            float f = 1.f + GL_K * t * t;
-            float ox = nx * f, oy = ny * f;
-            g_offG[2 * i]     = (int16_t)lrintf(ox * 4096.f);
-            g_offG[2 * i + 1] = (int16_t)lrintf(oy * 4096.f);
-            float tc = sstep(GL_CA_R0, 1.f, rr);
-            g_ca[i] = (r >= GL_CA_R0 && r < 1.f) ? 1 : 0;
-            float fr = 1.f + GL_CA * tc, fb = 1.f - GL_CA * tc;
-            g_offR[2 * i]     = (int16_t)lrintf(ox * fr * 4096.f);
-            g_offR[2 * i + 1] = (int16_t)lrintf(oy * fr * 4096.f);
-            g_offB[2 * i]     = (int16_t)lrintf(ox * fb * 4096.f);
-            g_offB[2 * i + 1] = (int16_t)lrintf(oy * fb * 4096.f);
-
-            // --- light: direction-dependent brightness along the edge (strong top-left, weak bottom-right)
-            float cosl = r > 1e-4f ? (nx * lx + ny * ly) / r : 0.f;
-            float I1 = cosl > 0 ? cosl * cosl : 0.f;
-            float I2 = cosl < 0 ? cosl * cosl : 0.f;
-            float dirI = 0.28f + 0.72f * fmaxf(I1, 0.65f * I2);
-
-            float d1 = dist - 1.3f;
-            float rim = expf(-(d1 * d1) / 2.42f);               // thin bright rim line
-            float aw = rim * dirI * 0.95f;
-            float sheen = sstep(0.80f, 1.f, rr) * (0.05f + 0.20f * fmaxf(I1, 0.6f * I2));
-            aw = 1.f - (1.f - aw) * (1.f - sheen);
-            float gx = nx + 0.38f, gy = ny + 0.52f;
-            float glint = 0.09f * expf(-(gx * gx + gy * gy) * 9.f);   // soft glint at the top-left
-            aw = 1.f - (1.f - aw) * (1.f - glint);
-
-            float d2 = dist - 5.5f;
-            float inner = expf(-(d2 * d2) / 12.5f) * 0.10f * (1.f - I1); // thin shadow just inside the rim
-            float ak = inner + 0.10f * sstep(0.82f, 1.f, rr) * (1.f - I1);
-            g_aw[i] = (uint8_t)(clamp01(aw) * 255.f + 0.5f);
-            g_ak[i] = (uint8_t)(clamp01(ak) * 255.f + 0.5f);
-        }
-    }
-    g_gsz = sz;
-}
-
-static inline uint32_t lerp32(uint32_t a, uint32_t b, uint32_t t) {
-    uint32_t rb = (((a & 0x00FF00FFu) * (256 - t) + (b & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
-    uint32_t g  = (((a & 0x0000FF00u) * (256 - t) + (b & 0x0000FF00u) * t) >> 8) & 0x0000FF00u;
-    return rb | g;
-}
-static inline uint32_t bilin(const uint32_t *s, int stride, int lim, int X, int Y) {
-    if (X < 0) X = 0; else if (X > lim) X = lim;
-    if (Y < 0) Y = 0; else if (Y > lim) Y = lim;
-    int x0 = X >> 16, y0 = Y >> 16;
-    uint32_t fx = (X >> 8) & 255, fy = (Y >> 8) & 255;
-    const uint32_t *r0 = s + (size_t)y0 * stride + x0, *r1 = r0 + stride;
-    return lerp32(lerp32(r0[0], r0[1], fx), lerp32(r1[0], r1[1], fx), fy);
-}
-
-// src: captured sc x sc pixel area (center = cursor), sw: source width covered by the lens
-static void GlassRender(const uint32_t *src, int stride, int sc, int sw, uint32_t *out) {
-    size_t n = (size_t)g_gsz * g_gsz;
-    int cfp = (sc / 2) << 16;
-    int lim = ((sc - 1) << 16) - 1;
-    int mul = sw * 8;
-    for (size_t i = 0; i < n; i++) {
-        unsigned cv = g_cov[i];
-        if (!cv) { out[i] = 0; continue; }
-        uint32_t c = bilin(src, stride, lim, cfp + g_offG[2 * i] * mul, cfp + g_offG[2 * i + 1] * mul);
-        if (g_ca[i]) {
-            uint32_t cr = bilin(src, stride, lim, cfp + g_offR[2 * i] * mul, cfp + g_offR[2 * i + 1] * mul);
-            uint32_t cb = bilin(src, stride, lim, cfp + g_offB[2 * i] * mul, cfp + g_offB[2 * i + 1] * mul);
-            c = (cr & 0x00FF0000u) | (c & 0x0000FF00u) | (cb & 0x000000FFu);
-        }
-        unsigned aw = g_aw[i], ak = g_ak[i];
-        if (aw | ak) {
-            unsigned R = (c >> 16) & 255, G = (c >> 8) & 255, B = c & 255;
-            if (aw) { R += ((255 - R) * aw + 127) / 255; G += ((255 - G) * aw + 127) / 255; B += ((255 - B) * aw + 127) / 255; }
-            if (ak) { R = R * (255 - ak) / 255; G = G * (255 - ak) / 255; B = B * (255 - ak) / 255; }
-            c = (R << 16) | (G << 8) | B;
-        }
-        if (cv == 255) out[i] = c | 0xFF000000u;
-        else {
-            unsigned R = ((c >> 16) & 255) * cv / 255, G = ((c >> 8) & 255) * cv / 255, B = (c & 255) * cv / 255;
-            out[i] = (cv << 24) | (R << 16) | (G << 8) | B;
-        }
-    }
-}
-// GLASS-END
+// The liquid-glass math (tables, refraction, chromatic aberration, rim, glint, inner shadow)
+// lives in glass.h so every platform backend renders exactly the same lens.
+static Glass g_glass;
 
 static HDC g_dcLens, g_dcSrc;
 static HBITMAP g_bmpLens, g_bmpSrc, g_oldLens, g_oldSrc;
@@ -322,7 +197,7 @@ static void LensResize(int sz) {
     bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
     g_bmpLens = CreateDIBSection(g_dcLens, &bi, DIB_RGB_COLORS, (void **)&g_pix, NULL, 0);
     g_oldLens = (HBITMAP)SelectObject(g_dcLens, g_bmpLens);
-    GlassBuild(sz);
+    glass_build(&g_glass, sz);
     g_cur = sz;
     g_dirty = 1;
 }
@@ -338,10 +213,15 @@ static void LensRender(void) {
     int sc = (int)(sw * 1.5) + 4;                               // extra margin for edge refraction
     if (sc > MAXSRC) sc = MAXSRC;
 
+    // If the user chose to show the lens in screenshots/streams, hide it only while we capture
+    // the screen ourselves. The lens window stays on screen; it is just left out of this BitBlt.
+    int selfCap = !g_hideCap;
+    if (selfCap) SetWindowDisplayAffinity(g_lens, WDA_EXCLUDEFROMCAPTURE);
     HDC scr = GetDC(NULL);
     BitBlt(g_dcSrc, 0, 0, sc, sc, scr, p.x - sc / 2, p.y - sc / 2, SRCCOPY);
     ReleaseDC(NULL, scr);
     GdiFlush();
+    if (selfCap) SetWindowDisplayAffinity(g_lens, WDA_NONE);
 
     // skip drawing if nothing changed (cursor, settings, screen content) -> ~0 CPU when idle
     int same = !g_dirty && p.x == g_kx && p.y == g_ky && sz == g_ksz && zq == g_kzq && sc == g_ksc;
@@ -354,7 +234,7 @@ static void LensRender(void) {
         memcpy(g_prev + (size_t)y * MAXSRC, g_srcPix + (size_t)y * MAXSRC, (size_t)sc * 4);
     g_kx = p.x; g_ky = p.y; g_ksz = sz; g_kzq = zq; g_ksc = sc; g_dirty = 0;
 
-    GlassRender(g_srcPix, MAXSRC, sc, sw, g_pix);
+    glass_render(&g_glass, g_srcPix, MAXSRC, sc, sw, g_pix);
 
     POINT dst = { p.x - sz / 2, p.y - sz / 2 }, srcp = { 0, 0 };
     SIZE s = { sz, sz };
@@ -371,10 +251,20 @@ static void ExcludeLensFromCapture(HWND h) {
     else InterlockedExchange(&g_affOk, 0);
 }
 
+// Applies the "Show the lens in screenshots and streams" preference to the lens window.
+static void ApplyCaptureAffinity(HWND h) {
+    if (g_hideCap) ExcludeLensFromCapture(h);
+    else SetWindowDisplayAffinity(h, WDA_NONE);
+}
+
 static LRESULT CALLBACK LensProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
+    case WM_LENS_AFF:
+        ApplyCaptureAffinity(h);
+        g_dirty = 1;
+        return 0;
     case WM_LENS_SHOW:
-        ExcludeLensFromCapture(h);
+        ApplyCaptureAffinity(h);
         InterlockedExchange(&g_visible, 1);
         g_dirty = 1; LensRender();
         ShowWindow(h, SW_SHOWNOACTIVATE);
@@ -397,7 +287,8 @@ static DWORD WINAPI LensThread(LPVOID p) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     g_lens = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
                              L"GlassyLens", L"", WS_POPUP, 0, 0, LENS_DEF, LENS_DEF, NULL, NULL, g_inst, NULL);
-    ExcludeLensFromCapture(g_lens);                             // never capture ourselves (no lens inside lens)
+    ExcludeLensFromCapture(g_lens);                             // probe the capability and hide by default
+    if (!g_hideCap) SetWindowDisplayAffinity(g_lens, WDA_NONE);  // user chose to show the lens in captures
 
     g_dcLens = CreateCompatibleDC(NULL);
     g_dcSrc = CreateCompatibleDC(NULL);
@@ -486,12 +377,17 @@ static void SetActive(BOOL on) {
         PostMessageW(g_lens, WM_LENS_HIDE, 0, 0);
         SaveSettings();                                         // also persist a size changed with Shift+wheel
     }
-    ShowToast(on);
+    if (!g_exiting) ShowToast(on);                             // no "Glassy OFF" toast while the app is exiting
 }
 
 // ====================== Settings window ===============================
-static HWND g_tbSize, g_tbZoom, g_lblSize, g_lblZoom, g_chkStart, g_chkCtrl;
+static HWND g_tbSize, g_tbZoom, g_lblSize, g_lblZoom, g_chkStart, g_chkCtrl, g_chkCap;
 static HFONT g_font;
+
+static void SyncStartupCheck(void) {
+    if (g_set && g_chkStart)
+        SendMessageW(g_chkStart, BM_SETCHECK, StartupEnabled() ? BST_CHECKED : BST_UNCHECKED, 0);
+}
 
 static void UpdateLabels(void) {
     wchar_t b[64];
@@ -532,6 +428,11 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case ID_CHKCTRL:
             InterlockedExchange(&g_ctrlOnly, SendMessageW(g_chkCtrl, BM_GETCHECK, 0, 0) == BST_CHECKED);
             SaveSettings(); break;
+        case ID_CHKCAP:
+            InterlockedExchange(&g_hideCap, SendMessageW(g_chkCap, BM_GETCHECK, 0, 0) == BST_CHECKED ? 0 : 1);
+            SaveSettings();
+            if (g_lens) PostMessageW(g_lens, WM_LENS_AFF, 0, 0);
+            break;
         case ID_BTNTEST: SetActive(!g_active); break;
         case ID_BTNCLOSE: DestroyWindow(h); break;
         }
@@ -551,7 +452,7 @@ static void OpenSettings(void) {
     int dpi = GetDpi();
 #define S(v) MulDiv((v), dpi, 96)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT r = { 0, 0, S(400), S(322) };
+    RECT r = { 0, 0, S(400), S(348) };
     AdjustWindowRect(&r, style, FALSE);
     int ww = r.right - r.left, wh = r.bottom - r.top;
     int x = (GetSystemMetrics(SM_CXSCREEN) - ww) / 2, y = (GetSystemMetrics(SM_CYSCREEN) - wh) / 2;
@@ -582,13 +483,16 @@ static void OpenSettings(void) {
     g_chkCtrl = CreateWindowExW(0, L"BUTTON", L"Zoom with the wheel only while Ctrl is held",
                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, S(20), S(198), S(360), S(24), hw, (HMENU)ID_CHKCTRL, g_inst, NULL);
     SendMessageW(g_chkCtrl, BM_SETCHECK, g_ctrlOnly ? BST_CHECKED : BST_UNCHECKED, 0);
+    g_chkCap = CreateWindowExW(0, L"BUTTON", L"Show the lens in screenshots and streams",
+                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, S(20), S(228), S(360), S(24), hw, (HMENU)ID_CHKCAP, g_inst, NULL);
+    SendMessageW(g_chkCap, BM_SETCHECK, g_hideCap ? BST_UNCHECKED : BST_CHECKED, 0);
 
     CreateWindowExW(0, L"STATIC", L"Hotkey: Ctrl+Alt+Z (toggle)\nWhile active: Shift+Wheel changes the lens size",
-                    WS_CHILD | WS_VISIBLE, S(20), S(232), S(360), S(40), hw, NULL, g_inst, NULL);
+                    WS_CHILD | WS_VISIBLE, S(20), S(258), S(360), S(40), hw, NULL, g_inst, NULL);
     CreateWindowExW(0, L"BUTTON", L"Try it (toggle)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                    S(20), S(278), S(170), S(32), hw, (HMENU)ID_BTNTEST, g_inst, NULL);
+                    S(20), S(304), S(170), S(32), hw, (HMENU)ID_BTNTEST, g_inst, NULL);
     CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                    S(210), S(278), S(170), S(32), hw, (HMENU)ID_BTNCLOSE, g_inst, NULL);
+                    S(210), S(304), S(170), S(32), hw, (HMENU)ID_BTNCLOSE, g_inst, NULL);
 
     g_font = CreateFontW(-S(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     EnumChildWindows(hw, SetFontProc, (LPARAM)g_font);
@@ -599,22 +503,45 @@ static void OpenSettings(void) {
 }
 
 // ====================== Tray icon =====================================
+// 32 bpp icon with a real alpha channel: a blue glass disc with a white rim and a magnifier handle.
+// (The old version used a 1-bit mask that was all black, so the tray icon showed as a solid square.)
 static HICON MakeIcon(void) {
-    HDC sdc = GetDC(NULL); HDC m = CreateCompatibleDC(sdc);
-    HBITMAP color = CreateCompatibleBitmap(sdc, 32, 32);
-    HBITMAP mask = CreateBitmap(32, 32, 1, 1, NULL);
-    HGDIOBJ old = SelectObject(m, color);
-    RECT r = { 0, 0, 32, 32 };
-    HBRUSH bg = CreateSolidBrush(RGB(30, 90, 200)); FillRect(m, &r, bg); DeleteObject(bg);
-    HPEN pen = CreatePen(PS_SOLID, 3, RGB(255, 255, 255));
-    HGDIOBJ op = SelectObject(m, pen), ob = SelectObject(m, GetStockObject(NULL_BRUSH));
-    Ellipse(m, 4, 4, 22, 22); MoveToEx(m, 20, 20, NULL); LineTo(m, 28, 28);
-    SelectObject(m, ob); SelectObject(m, op); DeleteObject(pen);
-    SelectObject(m, mask); PatBlt(m, 0, 0, 32, 32, BLACKNESS);
-    SelectObject(m, old);
-    ICONINFO ii = { TRUE, 0, 0, mask, color };
+    BITMAPINFO bi; ZeroMemory(&bi, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = 32; bi.bmiHeader.biHeight = -32;
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    void *bits = NULL;
+    HDC sdc = GetDC(NULL);
+    HBITMAP dib = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    ReleaseDC(NULL, sdc);
+    if (!dib || !bits) return LoadIconW(NULL, IDI_APPLICATION);
+    uint32_t *p = (uint32_t *)bits;
+    for (int y = 0; y < 32; y++) {
+        for (int x = 0; x < 32; x++) {
+            float px = x + 0.5f, py = y + 0.5f;
+            float dx = px - 13.5f, dy = py - 13.5f, d = sqrtf(dx * dx + dy * dy);
+            float disc = 8.5f - d;                              // > 0 inside the disc
+            float hx = px - 20.f, hy = py - 20.f, t = (hx + hy) * 0.5f;
+            if (t < 0) t = 0;
+            if (t > 9.9f) t = 9.9f;
+            float ex = hx - t * 0.70710678f, ey = hy - t * 0.70710678f;
+            float hd = 1.7f - sqrtf(ex * ex + ey * ey);         // > 0 on the handle
+            float ring = 0.55f - fabsf(d - 8.5f);               // > 0 on the white rim
+            float cover = disc > hd ? disc : hd;
+            float a = cover + 0.5f;
+            if (a <= 0) { p[y * 32 + x] = 0; continue; }
+            if (a > 1) a = 1;
+            float k = d < 8.5f ? d / 8.5f : 1.f;
+            float R = 45.f + 55.f * (1.f - k), G = 120.f + 80.f * (1.f - k), B = 225.f;
+            if ((disc > 0 && ring > 0) || hd > 0) { R = 255; G = 255; B = 255; }   // rim and handle are white
+            unsigned A = (unsigned)(a * 255.f + 0.5f);
+            p[y * 32 + x] = (A << 24) | ((unsigned)R << 16) | ((unsigned)G << 8) | (unsigned)B;
+        }
+    }
+    ICONINFO ii; ZeroMemory(&ii, sizeof(ii));
+    ii.fIcon = TRUE; ii.hbmColor = dib;
     HICON h = CreateIconIndirect(&ii);
-    DeleteObject(color); DeleteObject(mask); DeleteDC(m); ReleaseDC(NULL, sdc);
+    DeleteObject(dib);
     return h;
 }
 static void AddTray(void) {
@@ -647,7 +574,7 @@ static void TrayMenu(void) {
     DestroyMenu(mn);
     if (cmd == IDM_TOGGLE) SetActive(!g_active);
     else if (cmd == IDM_SETTINGS) OpenSettings();
-    else if (cmd == IDM_STARTUP) SetStartup(!StartupEnabled());
+    else if (cmd == IDM_STARTUP) { SetStartup(!StartupEnabled()); SyncStartupCheck(); }
     else if (cmd == IDM_EXIT) DestroyWindow(g_main);
     else if (cmd >= IDM_SIZE0 && cmd < IDM_SIZE0 + 4) {
         ApplySize(PRESETS[cmd - IDM_SIZE0]);
@@ -673,6 +600,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (l == WM_RBUTTONUP) TrayMenu();
         return 0;
     case WM_DESTROY:
+        InterlockedExchange(&g_exiting, 1);
         SetActive(FALSE);
         SaveSettings();
         Shell_NotifyIconW(NIM_DELETE, &g_nid);

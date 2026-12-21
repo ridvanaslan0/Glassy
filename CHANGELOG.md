@@ -3,6 +3,23 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-21
+
+### Added
+- "Show the lens in screenshots and streams" option (off by default): Windows checkbox in the settings window (`HideCapture` registry value), macOS menu bar item (`show_in_capture`), Linux `exclude_capture=0`. While the option is on, Glassy hides the lens only for the moment of its own screen capture, so the lens is visible in screenshots, recordings and streams without capturing itself.
+- macOS (Cocoa / CoreGraphics) backend: `src/glassy_macos.m`, built as `Glassy.app` with `./build-macos.sh`. Menu bar icon with lens size, zoom, wheel-only-with-Ctrl and launch-at-login options; `Ctrl+Alt+Z` hotkey; menu bar icon marks ON/OFF; the lens is excluded from screen capture (`NSWindowSharingNone`).
+- Linux (X11) backend: `src/glassy_linux.c`, built with `./build-linux.sh` (needs `libX11`, `libXext`, `libXi`). Same lens, `Ctrl+Alt+Z` hotkey, wheel zoom and Shift+wheel resize (XInput2). Settings in `~/.config/glassy/settings.conf`. Click-through round overlay via XShape; the lens hides itself for each capture so it never shows itself.
+- `src/glass.h`: the liquid-glass rendering core (tables, refraction, chromatic aberration, rim, glint, inner shadow) is now shared by all three backends instead of living inside the Windows file.
+- `build-macos.sh` and `build-linux.sh` build scripts.
+
+### Fixed (Windows)
+- The tray icon was made from an all-black 1-bit mask, so it appeared as a solid blue square. It is now a 32 bpp icon with an alpha channel (round glass disc with a white rim and a magnifier handle).
+- Exiting from the tray while the lens was on showed a "Glassy OFF" toast during shutdown. No toast is shown while the app is exiting.
+- The "Run at Windows startup" checkbox in the settings window stayed stale after toggling the same option from the tray menu. It is now synced.
+- Version numbers now match across the code, `resources/glassy.rc` and `resources/glassy.manifest` (all 2.0.0; the resources still said 1.5.0).
+- `build.sh` failed on MSYS2 and Windows MinGW shells because it only looked for the `x86_64-w64-mingw32-*` tool names. It now falls back to plain `gcc` and `windres`.
+- `glass_build` now checks the result of every allocation and reports failure instead of crashing on out-of-memory.
+
 ## [2.0.0] - 2026-10-21
 
 ### Fixed

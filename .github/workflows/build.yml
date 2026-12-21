@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  build:
+  windows:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,3 +22,34 @@ jobs:
         with:
           name: Glassy-win-x64
           path: build/Glassy.exe
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install X11 headers
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxi-dev
+
+      - name: Build glassy
+        run: ./build-linux.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Glassy-linux-x64
+          path: build/glassy
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Glassy.app
+        run: ./build-macos.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Glassy-macos-arm64
+          path: build/Glassy.app
