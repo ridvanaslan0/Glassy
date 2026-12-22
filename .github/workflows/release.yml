@@ -78,10 +78,11 @@ jobs:
           mkdir -p dist
           ditto -c -k --keepParent build/Glassy.app "dist/Glassy-${VERSION}-macos-universal.zip"
           (cd dist && shasum -a 256 "Glassy-${VERSION}-macos-universal.zip" > "Glassy-${VERSION}-macos-universal.zip.sha256")
-          rm -rf dist/dmg && mkdir -p dist/dmg
-          cp -R build/Glassy.app dist/dmg/
-          ln -s /Applications dist/dmg/Applications
-          hdiutil create -volname "Glassy" -srcfolder dist/dmg -ov -format UDZO "dist/Glassy-${VERSION}-macos-universal.dmg"
+          # stage outside dist/ so the /Applications symlink is not part of the uploaded artifact
+          rm -rf build/dmg && mkdir -p build/dmg
+          cp -R build/Glassy.app build/dmg/
+          ln -s /Applications build/dmg/Applications
+          hdiutil create -volname "Glassy" -srcfolder build/dmg -ov -format UDZO "dist/Glassy-${VERSION}-macos-universal.dmg"
           (cd dist && shasum -a 256 "Glassy-${VERSION}-macos-universal.dmg" > "Glassy-${VERSION}-macos-universal.dmg.sha256")
 
       - uses: actions/upload-artifact@v4

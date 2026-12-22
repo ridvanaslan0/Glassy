@@ -68,10 +68,10 @@ jobs:
       - name: Build .dmg
         run: |
           VER=$(sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\(.*\)<\/string>.*/\1/p' build-macos.sh)
-          rm -rf dist/dmg && mkdir -p dist/dmg
-          cp -R build/Glassy.app dist/dmg/
-          ln -s /Applications dist/dmg/Applications
-          hdiutil create -volname "Glassy" -srcfolder dist/dmg -ov -format UDZO "dist/Glassy-${VER}-macos-universal.dmg"
+          rm -rf build/dmg && mkdir -p build/dmg
+          cp -R build/Glassy.app build/dmg/
+          ln -s /Applications build/dmg/Applications
+          hdiutil create -volname "Glassy" -srcfolder build/dmg -ov -format UDZO "dist/Glassy-${VER}-macos-universal.dmg"
           ls -la dist
 
       - name: Upload artifact
