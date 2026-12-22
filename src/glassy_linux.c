@@ -1,4 +1,4 @@
-// Glassy v2.1.0 - Linux (X11) backend
+// Glassy v2.2.0 - Linux (X11) backend
 //
 // Same lens, hotkeys and settings as the Windows build, written in plain C against Xlib.
 //
@@ -52,7 +52,7 @@
 
 #include "glass.h"
 
-#define APP_VERSION "2.1.0"
+#define APP_VERSION "2.2.0"
 
 static volatile sig_atomic_t g_quit;
 

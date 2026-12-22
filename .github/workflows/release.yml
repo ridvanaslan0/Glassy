@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v2.1.0 to build all three platforms and publish a GitHub Release.
+# Push a tag like v2.2.0 to build all three platforms and publish a GitHub Release.
 on:
   push:
     tags: ["v*"]
@@ -14,8 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MinGW-w64
-        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - name: Install MinGW-w64 and NSIS
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 nsis
 
       - name: Build Glassy.exe
         run: ./build.sh
@@ -23,10 +23,13 @@ jobs:
       - name: Package
         run: |
           VERSION="${GITHUB_REF_NAME}"
+          VER="${VERSION#v}"
           mkdir -p dist/Glassy
           cp build/Glassy.exe LICENSE README.md dist/Glassy/
           (cd dist && zip -r "Glassy-${VERSION}-win-x64.zip" Glassy)
           (cd dist && sha256sum "Glassy-${VERSION}-win-x64.zip" > "Glassy-${VERSION}-win-x64.zip.sha256")
+          makensis -DVERSION="$VER" -DOUTFILE="..\dist\Glassy-${VERSION}-win-x64-setup.exe" installer/glassy.nsi
+          (cd dist && sha256sum "Glassy-${VERSION}-win-x64-setup.exe" > "Glassy-${VERSION}-win-x64-setup.exe.sha256")
 
       - uses: actions/upload-artifact@v4
         with:
@@ -47,11 +50,14 @@ jobs:
       - name: Package
         run: |
           VERSION="${GITHUB_REF_NAME}"
+          VER="${VERSION#v}"
           mkdir -p dist/Glassy
           cp build/glassy LICENSE README.md dist/Glassy/
           chmod +x dist/Glassy/glassy
           (cd dist && tar -czf "Glassy-${VERSION}-linux-x64.tar.gz" Glassy)
           (cd dist && sha256sum "Glassy-${VERSION}-linux-x64.tar.gz" > "Glassy-${VERSION}-linux-x64.tar.gz.sha256")
+          bash tools/make-deb.sh "$VER"
+          (cd dist && sha256sum "Glassy-${VERSION}-linux-x64.deb" > "Glassy-${VERSION}-linux-x64.deb.sha256")
 
       - uses: actions/upload-artifact@v4
         with:
@@ -70,8 +76,13 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME}"
           mkdir -p dist
-          ditto -c -k --keepParent build/Glassy.app "dist/Glassy-${VERSION}-macos-x64.zip"
-          (cd dist && shasum -a 256 "Glassy-${VERSION}-macos-x64.zip" > "Glassy-${VERSION}-macos-x64.zip.sha256")
+          ditto -c -k --keepParent build/Glassy.app "dist/Glassy-${VERSION}-macos-universal.zip"
+          (cd dist && shasum -a 256 "Glassy-${VERSION}-macos-universal.zip" > "Glassy-${VERSION}-macos-universal.zip.sha256")
+          rm -rf dist/dmg && mkdir -p dist/dmg
+          cp -R build/Glassy.app dist/dmg/
+          ln -s /Applications dist/dmg/Applications
+          hdiutil create -volname "Glassy" -srcfolder dist/dmg -ov -format UDZO "dist/Glassy-${VERSION}-macos-universal.dmg"
+          (cd dist && shasum -a 256 "Glassy-${VERSION}-macos-universal.dmg" > "Glassy-${VERSION}-macos-universal.dmg.sha256")
 
       - uses: actions/upload-artifact@v4
         with:
@@ -95,4 +106,7 @@ jobs:
           files: |
             dist/Glassy-*.zip
             dist/Glassy-*.tar.gz
+            dist/Glassy-*.exe
+            dist/Glassy-*.deb
+            dist/Glassy-*.dmg
             dist/Glassy-*.sha256

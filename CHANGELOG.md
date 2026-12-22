@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] - 2026-12-22
+
+### Added
+- Application logo (`resources/glassy.png`, `glassy.ico`, `glassy.icns`): a blue glass lens with a white rim and magnifier handle on a rounded gradient tile. It is used as the Windows exe, tray and window icon, the macOS app icon, and the Linux launcher icon. Regenerate it with `python tools/make_icon.py` (needs Pillow).
+- Windows setup program: `Glassy-vX.Y.Z-win-x64-setup.exe` (NSIS, `installer/glassy.nsi`). Installs per user in `%LOCALAPPDATA%\Programs\Glassy` (no admin rights), adds Start Menu and Desktop shortcuts, registers an uninstaller in Apps & Features, and stops a running Glassy before updating. Single portable `Glassy.exe` is still available in the zip.
+- macOS disk image: `Glassy-vX.Y.Z-macos-universal.dmg` with an Applications shortcut. The app bundle now contains `Glassy.icns` and is built as a universal binary (Intel x86_64 and Apple Silicon arm64).
+- Linux `.deb` package (`Glassy-vX.Y.Z-linux-x64.deb`, built by `tools/make-deb.sh`): installs `/usr/bin/glassy`, a desktop entry and the 256 px icon, so Glassy appears in the application menu.
+
 ## [2.1.0] - 2026-12-21
 
 ### Added

@@ -3,9 +3,12 @@
 // Application manifest (DPI awareness, visual styles)
 1 24 "glassy.manifest"
 
+// Application icon (also used for shortcuts and the setup program)
+1 ICON "glassy.ico"
+
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 2,1,0,0
- PRODUCTVERSION 2,1,0,0
+ FILEVERSION 2,2,0,0
+ PRODUCTVERSION 2,2,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -15,8 +18,8 @@ BEGIN
     BEGIN
       VALUE "ProductName",      "Glassy"
       VALUE "FileDescription",  "Glassy - liquid glass screen magnifier"
-      VALUE "FileVersion",      "2.1.0"
-      VALUE "ProductVersion",   "2.1.0"
+      VALUE "FileVersion",      "2.2.0"
+      VALUE "ProductVersion",   "2.2.0"
       VALUE "OriginalFilename", "Glassy.exe"
       VALUE "InternalName",     "Glassy"
       VALUE "LegalCopyright",   "MIT License"

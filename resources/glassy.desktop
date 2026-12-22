@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Glassy
+GenericName=Screen Magnifier
+Comment=A round liquid glass screen magnifier
+Exec=glassy
+Icon=glassy
+Terminal=false
+Categories=Utility;Accessibility;
+StartupNotify=false

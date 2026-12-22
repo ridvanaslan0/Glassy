@@ -11,17 +11,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MinGW-w64
-        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - name: Install MinGW-w64 and NSIS
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 nsis
 
       - name: Build Glassy.exe
         run: ./build.sh
+
+      - name: Build Windows setup
+        run: |
+          VER=$(sed -n 's/^ FILEVERSION \([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1.\2.\3/p' resources/glassy.rc | tr -d '\r')
+          mkdir -p dist
+          makensis -DVERSION="$VER" installer/glassy.nsi
+          ls -la dist
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: Glassy-win-x64
-          path: build/Glassy.exe
+          path: |
+            build/Glassy.exe
+            dist/Glassy-Setup-*.exe
 
   linux:
     runs-on: ubuntu-latest
@@ -34,11 +43,19 @@ jobs:
       - name: Build glassy
         run: ./build-linux.sh
 
+      - name: Build .deb package
+        run: |
+          VER=$(sed -n 's/^#define APP_VERSION "\(.*\)".*/\1/p' src/glassy_linux.c | tr -d '\r')
+          bash tools/make-deb.sh "$VER"
+          ls -la dist
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: Glassy-linux-x64
-          path: build/glassy
+          path: |
+            build/glassy
+            dist/Glassy-*.deb
 
   macos:
     runs-on: macos-15-intel
@@ -48,8 +65,19 @@ jobs:
       - name: Build Glassy.app
         run: ./build-macos.sh
 
+      - name: Build .dmg
+        run: |
+          VER=$(sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\(.*\)<\/string>.*/\1/p' build-macos.sh)
+          rm -rf dist/dmg && mkdir -p dist/dmg
+          cp -R build/Glassy.app dist/dmg/
+          ln -s /Applications dist/dmg/Applications
+          hdiutil create -volname "Glassy" -srcfolder dist/dmg -ov -format UDZO "dist/Glassy-${VER}-macos-universal.dmg"
+          ls -la dist
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Glassy-macos-x64
-          path: build/Glassy.app
+          name: Glassy-macos-universal
+          path: |
+            build/Glassy.app
+            dist/Glassy-*.dmg

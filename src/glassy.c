@@ -1,4 +1,4 @@
-// Glassy v2.1.0 - a round "liquid glass" screen magnifier for Windows (Win32 / C, no dependencies)
+// Glassy v2.2.0 - a round "liquid glass" screen magnifier for Windows (Win32 / C, no dependencies)
 //
 // Hotkey:      Ctrl+Alt+Z toggles the lens on/off
 // While on:    Mouse wheel = zoom, Shift+Wheel = lens size
@@ -549,7 +549,11 @@ static void AddTray(void) {
     g_nid.hWnd = g_main; g_nid.uID = ID_TRAY;
     g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_nid.uCallbackMessage = WM_TRAY;
-    if (!g_nid.hIcon) g_nid.hIcon = MakeIcon();
+    if (!g_nid.hIcon) {
+        int sm = GetSystemMetrics(SM_CXSMICON);
+        g_nid.hIcon = (HICON)LoadImageW(g_inst, MAKEINTRESOURCEW(1), IMAGE_ICON, sm, sm, LR_DEFAULTCOLOR);
+        if (!g_nid.hIcon) g_nid.hIcon = MakeIcon();
+    }
     lstrcpyW(g_nid.szTip, L"Glassy (Ctrl+Alt+Z)");
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 }
@@ -630,6 +634,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
 
     WNDCLASSW wc; ZeroMemory(&wc, sizeof(wc));
     wc.hInstance = hi; wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.hIcon = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
     wc.lpszClassName = L"GlassyMain";  wc.lpfnWndProc = MainProc;  RegisterClassW(&wc);
     wc.lpszClassName = L"GlassyLens";  wc.lpfnWndProc = LensProc;  RegisterClassW(&wc);
     wc.lpszClassName = L"GlassyToast"; wc.lpfnWndProc = ToastProc; RegisterClassW(&wc);

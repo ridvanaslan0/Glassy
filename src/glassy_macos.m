@@ -1,4 +1,4 @@
-// Glassy v2.1.0 - macOS backend (Cocoa + CoreGraphics, Objective-C, ARC)
+// Glassy v2.2.0 - macOS backend (Cocoa + CoreGraphics, Objective-C, ARC)
 //
 // Same lens, hotkeys and settings as the Windows build.
 //
@@ -27,7 +27,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define APP_VERSION "2.1.0"
+#define APP_VERSION "2.2.0"
 
 // ====================== Settings ======================================
 typedef struct {
