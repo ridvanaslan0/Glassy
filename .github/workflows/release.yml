@@ -56,7 +56,7 @@ jobs:
           chmod +x dist/Glassy/glassy
           (cd dist && tar -czf "Glassy-${VERSION}-linux-x64.tar.gz" Glassy)
           (cd dist && sha256sum "Glassy-${VERSION}-linux-x64.tar.gz" > "Glassy-${VERSION}-linux-x64.tar.gz.sha256")
-          bash tools/make-deb.sh "$VER"
+          bash tools/make-deb.sh "$VER" "$VERSION"
           (cd dist && sha256sum "Glassy-${VERSION}-linux-x64.deb" > "Glassy-${VERSION}-linux-x64.deb.sha256")
 
       - uses: actions/upload-artifact@v4

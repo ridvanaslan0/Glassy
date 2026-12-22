@@ -7,6 +7,8 @@ cd "$(dirname "$0")/.."
 
 VERSION="${1:-2.2.0}"
 VERSION="${VERSION#v}"
+# optional file name tag, e.g. "v2.2.0" -> dist/Glassy-v2.2.0-linux-x64.deb (Debian Version must stay 2.2.0)
+FILETAG="${2:-$VERSION}"
 ROOT="build/deb/glassy_${VERSION}_amd64"
 
 [ -x build/glassy ] || { echo "build/glassy not found, run ./build-linux.sh first" >&2; exit 1; }
@@ -42,5 +44,5 @@ Description: A round liquid glass screen magnifier
  Shift+wheel to resize. Settings live in ~/.config/glassy/settings.conf.
 EOF
 
-dpkg-deb --build --root-owner-group "$ROOT" "dist/Glassy-${VERSION}-linux-x64.deb"
-echo "Built dist/Glassy-${VERSION}-linux-x64.deb"
+dpkg-deb --build --root-owner-group "$ROOT" "dist/Glassy-${FILETAG}-linux-x64.deb"
+echo "Built dist/Glassy-${FILETAG}-linux-x64.deb"
